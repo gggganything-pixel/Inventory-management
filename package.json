@@ -1,0 +1,26 @@
+{
+  "name": "inventoryflow",
+  "version": "1.0.0",
+  "description": "InventoryFlow – local server for 172.16.9.102",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js PORT=3000",
+    "port3000": "node server.js",
+    "install-deps": "npm install express cors"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
+    "googleapis": "^190.0.0",
+    "helmet": "^8.3.0",
+    "nodemailer": "^10.6.0"
+  },
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "node-forge": "^1.4.4",
+    "selfsigned": "^5.5.0"
+  }
+}

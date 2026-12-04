@@ -1,0 +1,10 @@
+node_modules/
+oracleJdk-26/
+.env
+.env.*
+certs/
+*.key
+*.pem
+*.log
+.DS_Store
+Thumbs.db

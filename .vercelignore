@@ -1,0 +1,7 @@
+oracleJdk-26
+.agents
+.cursor
+.vscode
+.git
+.env*
+skills-lock.json
