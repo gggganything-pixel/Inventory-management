@@ -298,9 +298,13 @@ async function loadProductsFromDB() {
         // Product No. | Serial No. | Date Received | Issued DO | Support Expiry | Status |
         // Description | Remarks | Attachment | Actions
         const filterable = c => PRODUCTS_FILTERABLE_COLS.includes(c) ? ' cell-filterable' : '';
+        const rawTag = (row.client_tag_number || '').toString().trim();
+        const isAutoProdId = /^\d{6}-\d{4}$/.test(rawTag);
+        const displayProductId = isAutoProdId ? rawTag : (row.product_id ?? rawTag);
+        const displayClientTag = isAutoProdId ? '' : rawTag;
         tr.innerHTML = `
-            <td class="cell-muted">${_cell(row.product_id)}</td>
-            <td class="cell-bold">${_cell(row.client_tag_number)}</td>
+            <td class="cell-bold">${_cell(displayProductId)}</td>
+            <td class="cell-muted">${_cell(displayClientTag)}</td>
             <td class="cell-muted${filterable(2)}" title="Click to filter by this value">${_cell(row.project)}</td>
             <td class="cell-bold${filterable(3)}" title="Click to filter by this value">${_cell(row.item_name)}</td>
             <td class="cell-muted${filterable(4)}" title="Click to filter by this value">${_cell(row.category)}</td>

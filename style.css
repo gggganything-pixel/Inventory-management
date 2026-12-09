@@ -986,6 +986,10 @@ body {
     font-weight: 600;
 }
 
+.cell-qty-in.qty-in-low {
+    color: #dc2626;
+}
+
 .cell-qty-out {
     color: #f97316;
     font-weight: 600;

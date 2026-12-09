@@ -299,6 +299,11 @@ function updateDashboardStats() {
         const qtyInCell = tr.cells[3];
         const qtyIn = qtyInCell ? (parseInt(qtyInCell.textContent.replace(/,/g, '').trim(), 10) || 0) : 0;
 
+        if (qtyInCell) {
+            const isLowBalance = qtyIn > 0 && ((bal / qtyIn) * 100 <= 15);
+            qtyInCell.classList.toggle('qty-in-low', isLowBalance);
+        }
+
         if (bal <= 0 || statusText.includes('out')) {
 
         } else if (statusText.includes('low') || (qtyIn > 0 ? (bal / qtyIn) * 100 < 15 : bal <= 15)) {
@@ -3446,7 +3451,7 @@ async function saveStockOutRecord() {
             `;
                 tbody.insertBefore(tr, tbody.firstChild);
             }
-            logAudit('Added', 'Stock Out', `${getCurrentUser()} logged Stock Out for "${name}" (ID: ${stockId}) with Qty Out: -${qtyOut}, Balance: ${balNum}`, stockId, name);
+            logAudit('Added', 'Stock Out', `${getCurrentUser()} logged Stock Out for "${name}" (ID: ${stockId}) with Qty Out: ${qtyOut}, Balance: ${balNum}`, stockId, name);
         }
 
         await recalcProductStockByStockId(stockId);
@@ -4751,6 +4756,9 @@ function logAudit(action, module, details, recordId = '', recordName = '') {
         localStorage.setItem('inventory_audit_logs', JSON.stringify(_auditLogs));
     } catch (e) { }
     renderAuditLogsTable(_auditLogs);
+    if (typeof renderDashboardRecentActivity === 'function') {
+        renderDashboardRecentActivity();
+    }
 
     // Also persist to Supabase audit_trail table
     if (typeof sbInsert === 'function') {
@@ -4765,6 +4773,9 @@ function logAudit(action, module, details, recordId = '', recordName = '') {
         })).then(res => {
             if (res && res.error) {
                 console.warn('Audit log database error:', res.error);
+            } else if (Array.isArray(res?.data) && res.data[0]?.id) {
+                newLog.id = res.data[0].id;
+                try { localStorage.setItem('inventory_audit_logs', JSON.stringify(_auditLogs)); } catch (e) { }
             }
         }).catch(error => {
             console.warn('Audit log database error:', error);
@@ -4773,7 +4784,30 @@ function logAudit(action, module, details, recordId = '', recordName = '') {
 }
 window.logAudit = logAudit;
 
+function canClearAuditLogClient() {
+    try {
+        const stored = sessionStorage.getItem('currentUser') || localStorage.getItem('currentUser');
+        const user = stored ? JSON.parse(stored) : null;
+        if (!user) return false;
+        const email = String(user.email || '').trim().toLowerCase();
+        const username = String(user.username || '').trim().toLowerCase();
+        const role = String(user.role || '').trim().toLowerCase();
+        return email === 'rosinah.razak@gmail.com' || username === 'admin' || role === 'admin';
+    } catch (e) {
+        return false;
+    }
+}
+
+function updateClearAuditButtonVisibility() {
+    const btn = document.getElementById('clear-audit-log-btn');
+    if (!btn) return;
+    const allowed = canClearAuditLogClient();
+    btn.classList.toggle('hidden', !allowed);
+    btn.style.display = allowed ? 'inline-flex' : 'none';
+}
+
 function renderAuditLogsTable(logs) {
+    updateClearAuditButtonVisibility();
     const tbody = document.getElementById('audit-tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
@@ -4819,16 +4853,34 @@ window.filterAuditLogs = filterAuditLogs;
 window.filterAudit = filterAuditLogs;
 
 async function clearAuditLog() {
+    if (!canClearAuditLogClient()) {
+        if (typeof showToast === 'function') {
+            showToast('Only admin or rosinah.razak@gmail.com can clear the audit log.', 'warning');
+        }
+        return;
+    }
     if (!confirm('Are you sure you want to clear all audit logs? This cannot be undone.')) return;
-    _auditLogs = [];
-    renderAuditLogsTable(_auditLogs);
-    try { localStorage.removeItem('inventory_audit_logs'); } catch (e) { }
     if (typeof sbDelete === 'function') {
         try {
             const table = window.AUDIT_TRAIL_TABLE || 'audit_trail';
-            await sbDelete(table, { 'id': 'neq.00000000-0000-0000-0000-000000000000' });
-        } catch (e) { console.warn('Clear audit DB error:', e); }
+            const res = await sbDelete(table, { 'id': 'not.is.null' });
+            if (res && res.error) {
+                if (typeof showToast === 'function') showToast(res.error.message || 'Could not clear audit log.', 'error');
+                return;
+            }
+        } catch (e) {
+            console.warn('Clear audit DB error:', e);
+            if (typeof showToast === 'function') showToast('Could not clear audit log.', 'error');
+            return;
+        }
     }
+    _auditLogs = [];
+    renderAuditLogsTable(_auditLogs);
+    if (typeof renderDashboardRecentActivity === 'function') {
+        renderDashboardRecentActivity();
+    }
+    try { localStorage.removeItem('inventory_audit_logs'); } catch (e) { }
+    if (typeof showToast === 'function') showToast('Audit log cleared.', 'success');
 }
 window.clearAuditLog = clearAuditLog;
 
@@ -5909,14 +5961,11 @@ async function loadAuditFromDB() {
     const table = window.AUDIT_TRAIL_TABLE || 'audit_trail';
     const { data, error } = await sbSelectAll(table);
     if (error) { console.warn('loadAuditFromDB error:', error); return; }
-    if (!data || data.length === 0) {
-        renderDashboardRecentActivity();
-        return;
-    }
 
-
-    const dbLogs = data.map(row => ({
+    const rows = Array.isArray(data) ? data : [];
+    const dbLogs = rows.map(row => ({
         id: row.id,
+        createdAtMs: row.created_at ? new Date(row.created_at).getTime() : 0,
         timestamp: row.created_at
             ? new Date(row.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
             : '',
@@ -5928,20 +5977,12 @@ async function loadAuditFromDB() {
         recordName: row.item_name || ''
     }));
 
+    dbLogs.sort((a, b) => (Number.isFinite(b.createdAtMs) ? b.createdAtMs : 0) - (Number.isFinite(a.createdAtMs) ? a.createdAtMs : 0));
+    _auditLogs = dbLogs;
+    try {
+        localStorage.setItem('inventory_audit_logs', JSON.stringify(_auditLogs));
+    } catch (e) { }
 
-    const localIds = new Set(_auditLogs.map(l => String(l.id)));
-    dbLogs.forEach(log => {
-        if (!localIds.has(String(log.id))) {
-            _auditLogs.push(log);
-        }
-    });
-
-
-    _auditLogs.sort((a, b) => {
-        const dateA = new Date(a.timestamp).getTime();
-        const dateB = new Date(b.timestamp).getTime();
-        return (Number.isFinite(dateB) ? dateB : 0) - (Number.isFinite(dateA) ? dateA : 0);
-    });
     renderAuditLogsTable(_auditLogs);
     renderDashboardRecentActivity();
 }

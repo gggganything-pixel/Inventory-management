@@ -12,6 +12,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
+const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const { google } = require('googleapis');
 const rateLimit = require('express-rate-limit');
@@ -446,15 +447,16 @@ async function findLegacyRowServer(identifier) {
 }
 
 function getSafeResetRedirectUrl(requestedRedirect, hostHeader) {
-    const fallbackOrigin = (hostHeader && ALLOWED_ORIGINS.has(`http://${hostHeader}`))
-        ? `http://${hostHeader}`
-        : 'http://172.16.9.102';
+    const cleanHost = String(hostHeader || '').split(':')[0].trim();
+    const candidateOrigin = cleanHost ? `https://${cleanHost}` : 'https://172.16.9.102';
+    const fallbackOrigin = ALLOWED_ORIGINS.has(candidateOrigin) ? candidateOrigin : 'https://172.16.9.102';
     const fallback = `${fallbackOrigin}/reset-password.html`;
     if (!requestedRedirect) return fallback;
     try {
         const parsed = new URL(requestedRedirect);
-        if (ALLOWED_ORIGINS.has(parsed.origin) && parsed.pathname === '/reset-password.html') {
-            return `${parsed.origin}/reset-password.html`;
+        const httpsOrigin = `https://${parsed.hostname}`;
+        if ((ALLOWED_ORIGINS.has(parsed.origin) || ALLOWED_ORIGINS.has(httpsOrigin)) && parsed.pathname === '/reset-password.html') {
+            return `${ALLOWED_ORIGINS.has(httpsOrigin) ? httpsOrigin : parsed.origin}/reset-password.html`;
         }
     } catch (e) { }
     return fallback;
@@ -545,6 +547,25 @@ function supabaseAuthPasswordSignIn(email, password) {
     });
 }
 
+function verifyLegacyPassword(stored, candidate) {
+    if (!stored || stored === '[SUPABASE_AUTH]' || !candidate) return false;
+    const storedStr = String(stored);
+    const candidateStr = String(candidate);
+    if (storedStr.startsWith('scrypt:')) {
+        const parts = storedStr.split(':');
+        if (parts.length !== 3) return false;
+        const salt = parts[1];
+        const expectedHex = parts[2];
+        const derived = crypto.scryptSync(candidateStr, salt, 64).toString('hex');
+        const a = Buffer.from(derived, 'hex');
+        const b = Buffer.from(expectedHex, 'hex');
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+    const a = Buffer.from(storedStr, 'utf8');
+    const b = Buffer.from(candidateStr, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 // ── POST /api/auth/login — unified server-side login (prevents username enumeration)
 app.post('/api/auth/login', authRateLimiter, async (req, res) => {
     const identifier = String(req.body?.identifier || '').trim();
@@ -587,7 +608,7 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
         if (!legacyRow) {
             legacyRow = await findLegacyRowServer(identifier).catch(() => null);
         }
-        if (!legacyRow || !legacyRow.password || legacyRow.password === '[SUPABASE_AUTH]' || legacyRow.password !== password) {
+        if (!legacyRow || !verifyLegacyPassword(legacyRow.password, password)) {
             return res.status(401).json({ error: 'Invalid credentials.' });
         }
 
@@ -813,9 +834,9 @@ function validateTableAccess(req, res, next) {
         return res.status(404).json({ error: `Table '${table}' is not recognized or permitted.` });
     }
 
-    // audit_trail is append-only (SELECT + INSERT only)
-    if (table === 'audit_trail' && (req.method === 'PATCH' || req.method === 'PUT' || req.method === 'DELETE')) {
-        return res.status(403).json({ error: 'audit_trail is append-only: UPDATE and DELETE are not permitted.' });
+    // audit_trail is append-only for edits; DELETE is restricted to admin / rosinah.razak@gmail.com in app.delete
+    if (table === 'audit_trail' && (req.method === 'PATCH' || req.method === 'PUT')) {
+        return res.status(403).json({ error: 'audit_trail is append-only: UPDATE is not permitted.' });
     }
     next();
 }
@@ -1022,10 +1043,30 @@ app.patch('/api/:table', validateTableAccess, requireAuth, validateTablePayload,
     }
 });
 
+const AUDIT_CLEAR_ALLOWED_EMAILS = new Set(['rosinah.razak@gmail.com']);
+
+function canClearAuditLog(user) {
+    if (!user) return false;
+    const email = String(user.email || '').trim().toLowerCase();
+    const username = String(user.user_metadata?.username || '').trim().toLowerCase();
+    const role = String(user.app_metadata?.role || user.user_metadata?.role || '').trim().toLowerCase();
+    return AUDIT_CLEAR_ALLOWED_EMAILS.has(email) || username === 'admin' || role === 'admin';
+}
+
 app.delete('/api/:table', validateTableAccess, requireAuth, async (req, res) => {
     const { table } = req.params;
     const query = new URLSearchParams(req.query).toString();
     try {
+        if (table.toLowerCase() === 'audit_trail') {
+            if (!canClearAuditLog(req.user)) {
+                return res.status(403).json({ error: 'Only admin or rosinah.razak@gmail.com can clear the audit log.' });
+            }
+            const result = SUPABASE_SERVICE_ROLE_KEY
+                ? await supabaseServiceRest('DELETE', 'audit_trail', query)
+                : await supabaseProxy('DELETE', table, query, null, req.headers.authorization);
+            if (result.status === 204) return res.status(204).end();
+            return res.status(result.status).json(result.body);
+        }
         const result = await supabaseProxy('DELETE', table, query, null, req.headers.authorization);
         if (result.status === 204) return res.status(204).end();
         res.status(result.status).json(result.body);
@@ -1069,10 +1110,10 @@ const server = app.listen(UPSTREAM_PORT, '127.0.0.1', () => {
 
 server.on('error', err => {
     if (err.code === 'EADDRINUSE') {
-        console.error(`\n❌  Port ${PORT} is already in use!`);
-        console.error('   Try stopping any other service using port ' + PORT);
+        console.error(`\n❌  Port ${UPSTREAM_PORT} is already in use!`);
+        console.error('   Try stopping any other service using port ' + UPSTREAM_PORT);
     } else if (err.code === 'EACCES') {
-        console.error(`\n❌  Permission denied on port ${PORT}.`);
+        console.error(`\n❌  Permission denied on port ${UPSTREAM_PORT}.`);
     } else {
         console.error('Server error:', err);
     }

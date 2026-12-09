@@ -1038,14 +1038,16 @@
                         <i class="ph ph-clipboard-text page-title-icon"></i>
                         <h1>Audit Trail</h1>
                     </div>
-                    <button class="btn-secondary" onclick="clearAuditLog()"
-                        style="display:inline-flex;align-items:center;gap:6px;">
-                        <i class="ph ph-trash"></i> Clear Log
-                    </button>
-                    <button class="btn-secondary" onclick="exportAuditCSV()"
-                        style="display:inline-flex;align-items:center;gap:6px;">
-                        <i class="ph ph-download-simple"></i> Export CSV
-                    </button>
+                    <div style="display:flex;align-items:center;gap:10px;margin-left:auto;">
+                        <button class="btn-secondary" onclick="exportAuditCSV()"
+                            style="display:inline-flex;align-items:center;gap:6px;">
+                            <i class="ph ph-download-simple"></i> Export CSV
+                        </button>
+                        <button id="clear-audit-log-btn" class="btn-secondary hidden" onclick="clearAuditLog()"
+                            style="display:inline-flex;align-items:center;gap:6px;">
+                            <i class="ph ph-trash"></i> Clear Log
+                        </button>
+                    </div>
                 </header>
                 <div class="table-toolbar">
                     <div class="search-box">
@@ -1078,12 +1080,12 @@
                     <table class="data-table" id="audit-table">
                         <thead>
                             <tr>
-                                <th>#</th>
                                 <th>Timestamp</th>
-                                <th>Module</th>
-                                <th>Action</th>
-                                <th>Details</th>
                                 <th>User</th>
+                                <th>Action</th>
+                                <th>Module</th>
+                                <th>Details</th>
+                                <th>Record ID</th>
                             </tr>
                         </thead>
                         <tbody id="audit-tbody">
@@ -1325,6 +1327,16 @@
                             </span>
                         </header>
                         <div class="profile-card-content profile-password-content">
+                            <label for="profile-current-password">Current Password <span>*</span></label>
+                            <div class="profile-password-field">
+                                <input id="profile-current-password" class="profile-input" type="password"
+                                    autocomplete="current-password" placeholder="Enter your current password">
+                                <button type="button" aria-label="Show current password"
+                                    onclick="toggleProfilePassword('profile-current-password', this)">
+                                    <i class="ph ph-eye"></i>
+                                </button>
+                            </div>
+
                             <label for="profile-new-password">New Password <span>*</span></label>
                             <div class="profile-password-field">
                                 <input id="profile-new-password" class="profile-input" type="password"

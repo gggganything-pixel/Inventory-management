@@ -2,19 +2,17 @@ const SUPABASE_URL = "https://iamxgzkxtmcfmnfgozox.supabase.co";
 const SUPABASE_KEY = "sb_publishable_h5tljDDYTqftX9aQX9opjQ_cVkNlTiX";
 const TABLE = "inventory management";
 const authClient = window.supabase
-    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+        auth: { storage: window.sessionStorage }
+    })
     : null;
 window.authClient = authClient;
 
-function saveCurrentUser(user, remember) {
+function saveCurrentUser(user) {
     const payload = JSON.stringify(user);
-    if (remember) {
-        localStorage.setItem('currentUser', payload);
-        sessionStorage.removeItem('currentUser');
-    } else {
-        sessionStorage.setItem('currentUser', payload);
-        localStorage.removeItem('currentUser');
-    }
+    sessionStorage.setItem('currentUser', payload);
+    localStorage.removeItem('currentUser');
+    sessionStorage.removeItem('rememberMePref');
 }
 
 function getStoredUser() {
@@ -334,6 +332,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return;
                 }
 
+                saveCurrentUser(loginJson.user);
+
                 if (loginJson.session?.access_token && loginJson.session?.refresh_token && authClient) {
                     await authClient.auth.setSession({
                         access_token: loginJson.session.access_token,
@@ -341,9 +341,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }).catch(() => { });
                 }
 
-                const rememberMe = document.getElementById('rememberMe');
-                const shouldRemember = rememberMe ? rememberMe.checked : true;
-                saveCurrentUser(loginJson.user, shouldRemember);
                 navigateToPage('dashboard');
             } catch (err) {
                 clearTimeout(safetyTimer);
@@ -715,7 +712,7 @@ async function saveProfile() {
         email: updatedUser.email || stored.email || '',
         display_name: updatedUser.user_metadata?.display_name || '',
         avatar_url: updatedUser.user_metadata?.avatar_url || ''
-    }, !!localStorage.getItem('currentUser'));
+    });
     await loadProfile();
     showProfileMessage(
         newEmail && newEmail !== user.email
@@ -747,10 +744,31 @@ async function updateProfilePassword() {
         return;
     }
 
+    const currentPassword = document.getElementById('profile-current-password')?.value || '';
     const password = document.getElementById('profile-new-password').value;
     const confirmation = document.getElementById('profile-confirm-password').value;
+
+    if (!currentPassword) {
+        setMessage('Please enter your current password.');
+        return;
+    }
     if (password.length < 8 || password !== confirmation) {
         setMessage('Enter matching passwords with at least 8 characters.');
+        return;
+    }
+
+    const userEmail = session.user?.email;
+    if (!userEmail) {
+        setMessage('Unable to verify your current account email.');
+        return;
+    }
+
+    const { error: verifyError } = await authClient.auth.signInWithPassword({
+        email: userEmail,
+        password: currentPassword
+    });
+    if (verifyError) {
+        setMessage('Current password is incorrect.');
         return;
     }
 
@@ -760,6 +778,9 @@ async function updateProfilePassword() {
         return;
     }
 
+    if (document.getElementById('profile-current-password')) {
+        document.getElementById('profile-current-password').value = '';
+    }
     document.getElementById('profile-new-password').value = '';
     document.getElementById('profile-confirm-password').value = '';
     setMessage('Password updated.', false);
